@@ -1,0 +1,6 @@
+{
+  "name": "Aprendiendo ai",
+  "description": "An AI-powered e-learning platform that turns any topic into a structured, interactive course with lessons, concept diagrams, flashcards, and quizzes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
