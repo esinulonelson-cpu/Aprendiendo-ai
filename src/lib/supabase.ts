@@ -1,18 +1,25 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+function stripSurroundingQuotes(value: string): string {
+  return value.trim().replace(/^["']+|["']+$/g, "").trim();
+}
+
 function normalizeSupabaseUrl(rawUrl: string): string {
-  return rawUrl
-    .trim()
+  let cleaned = stripSurroundingQuotes(rawUrl)
     .replace(/\/rest\/v1\/?$/i, "")
     .replace(/\/+$/, "");
+  if (cleaned && !/^https?:\/\//i.test(cleaned) && cleaned.includes(".")) {
+    cleaned = `https://${cleaned}`;
+  }
+  return cleaned;
 }
 
 const supabaseUrl = normalizeSupabaseUrl(
   import.meta.env.VITE_SUPABASE_URL ?? ""
 );
-const supabasePublishableKey = (
+const supabasePublishableKey = stripSurroundingQuotes(
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? ""
-).trim();
+);
 
 export const isSupabaseConfigured = Boolean(
   supabaseUrl && supabasePublishableKey

@@ -1,4 +1,4 @@
-import { getInMemoryAccessToken, getSupabaseClient } from "../lib/supabase";
+import { getInMemoryAccessToken, getSupabaseClient, supabase } from "../lib/supabase";
 import type {
   AuthUser,
   Course,
@@ -357,6 +357,44 @@ export async function generateLearningVisual(params: {
   return data.visual;
 }
 
+function mapClientSupabaseUser(user: {
+  id: string;
+  email?: string;
+  email_confirmed_at?: string | null;
+  created_at?: string;
+  phone?: string;
+  user_metadata?: Record<string, unknown>;
+  app_metadata?: Record<string, unknown>;
+}): AuthUser {
+  const metadata = user.user_metadata ?? {};
+  const appMetadata = user.app_metadata ?? {};
+  const fullNameRaw =
+    typeof metadata.full_name === "string"
+      ? metadata.full_name
+      : typeof metadata.name === "string"
+        ? metadata.name
+        : user.email?.split("@")[0] ?? "Student";
+  const phoneRaw =
+    typeof metadata.phone === "string" ? metadata.phone : user.phone ?? "";
+  const provider = appMetadata.provider === "google" ? "google" : "password";
+
+  return {
+    id: user.id,
+    fullName: fullNameRaw.trim() || "Student",
+    phone: phoneRaw.trim(),
+    email: user.email ?? "",
+    emailVerified: Boolean(user.email_confirmed_at || provider === "google"),
+    authProvider: provider,
+    createdAt: user.created_at ?? new Date().toISOString(),
+  };
+}
+
+function shouldTryClientAuthFallback(err: unknown): boolean {
+  if (err instanceof TypeError) return true;
+  if (!(err instanceof ApiError)) return false;
+  return err.status >= 500 || err.status === 404 || err.data?.code === "AUTH_NOT_CONFIGURED";
+}
+
 export async function signupAccount(params: {
   fullName: string;
   phone: string;
@@ -378,16 +416,83 @@ export async function signupAccount(params: {
     throw new Error("Please enter a valid email address.");
   }
 
-  const res = await secureFetch("/api/auth/signup", {
-    method: "POST",
-    body: JSON.stringify({
-      fullName: cleanName,
-      phone: cleanPhone,
+  try {
+    const res = await secureFetch("/api/auth/signup", {
+      method: "POST",
+      body: JSON.stringify({
+        fullName: cleanName,
+        phone: cleanPhone,
+        email: cleanEmail,
+        password: params.password,
+      }),
+    });
+    return await handleJsonResponse<SignupResponse>(res);
+  } catch (err) {
+    if (!supabase || !shouldTryClientAuthFallback(err)) {
+      throw err;
+    }
+
+    const { data, error } = await supabase.auth.signUp({
       email: cleanEmail,
       password: params.password,
-    }),
-  });
-  return handleJsonResponse<SignupResponse>(res);
+      options: {
+        emailRedirectTo: typeof window !== "undefined" ? window.location.origin : undefined,
+        data: {
+          full_name: cleanName,
+          phone: cleanPhone,
+        },
+      },
+    });
+
+    if (error) {
+      const msg = (error.message ?? "").toLowerCase();
+      if (msg.includes("already registered") || msg.includes("already exists")) {
+        throw new ApiError(
+          "An account with this email already exists. Please click 'Already have an account? Log in' below.",
+          409,
+          {}
+        );
+      }
+      if (msg.includes("rate limit") || msg.includes("too many") || error.status === 429) {
+        throw new ApiError(
+          "Too many sign-up attempts right now. Please wait a few minutes and try again.",
+          429,
+          {}
+        );
+      }
+      if (msg.includes("error sending confirmation") || msg.includes("sending email")) {
+        throw new ApiError(
+          "Confirmation email could not be sent right now (Supabase email limit reached). Toggle off Confirm email in Supabase Authentication -> Providers -> Email or wait a few minutes.",
+          503,
+          {}
+        );
+      }
+      throw new ApiError(error.message || "Could not create your account.", error.status ?? 400, {});
+    }
+
+    if (data.session && data.user) {
+      void exchangeOAuthSession({
+        accessToken: data.session.access_token,
+        refreshToken: data.session.refresh_token,
+        expiresAt:
+          (data.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600) * 1000,
+      }).catch(() => {});
+
+      return {
+        accessToken: data.session.access_token,
+        expiresAt:
+          (data.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600) * 1000,
+        user: mapClientSupabaseUser(data.user),
+      };
+    }
+
+    return {
+      requiresEmailConfirmation: true,
+      email: cleanEmail,
+      message:
+        "Account created. Please check your email for a confirmation link, then log in.",
+    };
+  }
 }
 
 export async function loginAccount(params: {
@@ -399,23 +504,76 @@ export async function loginAccount(params: {
     throw new Error("Please enter a valid email address.");
   }
 
-  const res = await secureFetch("/api/auth/login", {
-    method: "POST",
-    body: JSON.stringify({
+  try {
+    const res = await secureFetch("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: cleanEmail,
+        password: params.password,
+      }),
+    });
+    return await handleJsonResponse<AuthSessionResponse>(res);
+  } catch (err) {
+    if (!supabase || !shouldTryClientAuthFallback(err)) {
+      throw err;
+    }
+
+    const { data, error } = await supabase.auth.signInWithPassword({
       email: cleanEmail,
       password: params.password,
-    }),
-  });
-  return handleJsonResponse<AuthSessionResponse>(res);
+    });
+
+    if (error || !data.session || !data.user) {
+      const msg = (error?.message ?? "").toLowerCase();
+      if (msg.includes("email not confirmed")) {
+        throw new ApiError(
+          "Please confirm your email address via the confirmation link sent to your inbox before logging in.",
+          401,
+          { requiresEmailConfirmation: true, email: cleanEmail }
+        );
+      }
+      throw new ApiError("Invalid email address or password.", 401, {});
+    }
+
+    void exchangeOAuthSession({
+      accessToken: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+      expiresAt:
+        (data.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600) * 1000,
+    }).catch(() => {});
+
+    return {
+      accessToken: data.session.access_token,
+      expiresAt:
+        (data.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600) * 1000,
+      user: mapClientSupabaseUser(data.user),
+    };
+  }
 }
 
 export async function resendConfirmationEmail(email: string): Promise<void> {
   const cleanEmail = email.trim().toLowerCase();
-  const res = await secureFetch("/api/auth/resend-confirmation", {
-    method: "POST",
-    body: JSON.stringify({ email: cleanEmail }),
-  });
-  await handleJsonResponse<{ message: string }>(res);
+  try {
+    const res = await secureFetch("/api/auth/resend-confirmation", {
+      method: "POST",
+      body: JSON.stringify({ email: cleanEmail }),
+    });
+    await handleJsonResponse<{ message: string }>(res);
+  } catch (err) {
+    if (!supabase || !shouldTryClientAuthFallback(err)) {
+      throw err;
+    }
+    const { error } = await supabase.auth.resend({
+      type: "signup",
+      email: cleanEmail,
+      options: {
+        emailRedirectTo: typeof window !== "undefined" ? window.location.origin : undefined,
+      },
+    });
+    if (error) {
+      throw new ApiError(error.message || "Could not resend confirmation email.", 400, {});
+    }
+  }
 }
 
 export async function logoutAccount(params: {
@@ -432,13 +590,22 @@ export async function requestPasswordReset(email: string): Promise<void> {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
     throw new Error("Please enter a valid email address.");
   }
-  const res = await secureFetch("/api/auth/forgot-password", {
-    method: "POST",
-    body: JSON.stringify({
-      email: cleanEmail,
-    }),
-  });
-  await handleJsonResponse<{ message: string }>(res);
+  try {
+    const res = await secureFetch("/api/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({
+        email: cleanEmail,
+      }),
+    });
+    await handleJsonResponse<{ message: string }>(res);
+  } catch (err) {
+    if (!supabase || !shouldTryClientAuthFallback(err)) {
+      throw err;
+    }
+    await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: typeof window !== "undefined" ? window.location.origin : undefined,
+    });
+  }
 }
 
 export async function updateRecoveredPassword(

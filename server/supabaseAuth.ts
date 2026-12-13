@@ -29,29 +29,50 @@ export interface PublicAuthUser {
   createdAt: string;
 }
 
+function stripSurroundingQuotes(value: string): string {
+  return value.trim().replace(/^["']+|["']+$/g, "").trim();
+}
+
 function normalizeSupabaseUrl(rawUrl: string): string {
-  return rawUrl
-    .trim()
+  let cleaned = stripSurroundingQuotes(rawUrl)
     .replace(/\/rest\/v1\/?$/i, "")
     .replace(/\/+$/, "");
+  if (cleaned && !/^https?:\/\//i.test(cleaned) && cleaned.includes(".")) {
+    cleaned = `https://${cleaned}`;
+  }
+  return cleaned;
+}
+
+class AuthConfigError extends Error {
+  constructor(message = "Account authentication is not configured on this server yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in your hosting environment variables and redeploy, or click 'Continue as guest'.") {
+    super(message);
+    this.name = "AuthConfigError";
+  }
 }
 
 export function getSupabaseServerConfig(): { url: string; key: string } {
   const url = normalizeSupabaseUrl(
     process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL ?? ""
   );
-  const key = (
+  const key = stripSurroundingQuotes(
     process.env.SUPABASE_PUBLISHABLE_KEY ??
-    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ??
-    ""
-  ).trim();
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ??
+      ""
+  );
   return { url, key };
 }
 
 function createServerSupabaseClient(): SupabaseClient {
   const { url, key } = getSupabaseServerConfig();
   if (!url || !key) {
-    throw new Error("Authentication service is not configured.");
+    throw new AuthConfigError();
+  }
+  try {
+    new URL(url);
+  } catch {
+    throw new AuthConfigError(
+      "VITE_SUPABASE_URL is not a valid URL. Check your environment variables (it should look like https://your-project.supabase.co)."
+    );
   }
   return createClient(url, key, {
     auth: {
@@ -288,9 +309,18 @@ export function createSupabaseAuthRouter(): Router {
         message:
           "Account created. Please check your email for a confirmation link, then log in.",
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof AuthConfigError) {
+        res.status(503).json({
+          code: "AUTH_NOT_CONFIGURED",
+          error: err.message,
+        });
+        return;
+      }
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error("[auth/signup] Unexpected error:", errMsg);
       res.status(503).json({
-        error: "Unable to complete registration right now. Please try again shortly.",
+        error: "Unable to complete registration right now. Please try again shortly, or click 'Continue as guest'.",
       });
     }
   });
@@ -379,9 +409,18 @@ export function createSupabaseAuthRouter(): Router {
           (data.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600) * 1000,
         user: mapSupabaseUser(data.user),
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof AuthConfigError) {
+        res.status(503).json({
+          code: "AUTH_NOT_CONFIGURED",
+          error: err.message,
+        });
+        return;
+      }
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error("[auth/login] Unexpected error:", errMsg);
       res.status(503).json({
-        error: "Unable to sign in right now. Please try again shortly.",
+        error: "Unable to sign in right now. Please try again shortly, or click 'Continue as guest'.",
       });
     }
   });
@@ -437,7 +476,11 @@ export function createSupabaseAuthRouter(): Router {
         message:
           "If this account awaits confirmation, a new link has been sent to your inbox.",
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof AuthConfigError) {
+        res.status(503).json({ code: "AUTH_NOT_CONFIGURED", error: err.message });
+        return;
+      }
       res.status(503).json({ error: "Could not resend confirmation email right now." });
     }
   });
@@ -615,7 +658,11 @@ export function createSupabaseAuthRouter(): Router {
         expiresAt: safeExpiresAt,
         user: mapSupabaseUser(data.user),
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof AuthConfigError) {
+        res.status(503).json({ code: "AUTH_NOT_CONFIGURED", error: err.message });
+        return;
+      }
       res.status(503).json({ error: "Could not complete sign-in session." });
     }
   });
