@@ -63,7 +63,34 @@ let csrfPromise: Promise<string> | null = null;
 let lastCsrfFetchedAt = 0;
 const CSRF_PREFLIGHT_WINDOW_MS = 40_000;
 
-async function ensureCsrfToken(forceRefresh = false): Promise<string> {
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<Response> {
+  const { timeoutMs, signal: externalSignal, ...fetchOptions } = options;
+  if (!timeoutMs || typeof AbortController === "undefined") {
+    return fetch(url, { ...fetchOptions, signal: externalSignal });
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  try {
+    return await fetch(url, { ...fetchOptions, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
+}
+
+async function ensureCsrfToken(forceRefresh = false, timeoutMs = 12_000): Promise<string> {
   const isFresh =
     cachedCsrfToken && Date.now() - lastCsrfFetchedAt < CSRF_PREFLIGHT_WINDOW_MS;
   if (isFresh && !forceRefresh) {
@@ -73,9 +100,10 @@ async function ensureCsrfToken(forceRefresh = false): Promise<string> {
     return csrfPromise;
   }
   csrfPromise = (async () => {
-    const res = await fetch("/api/security/csrf", {
+    const res = await fetchWithTimeout("/api/security/csrf", {
       method: "GET",
       credentials: "include",
+      timeoutMs,
     });
     const data = (await res.json().catch(() => ({}))) as { csrfToken?: string };
     if (!res.ok || !data.csrfToken) {
@@ -94,14 +122,14 @@ async function ensureCsrfToken(forceRefresh = false): Promise<string> {
 }
 
 export function warmCsrfToken(): void {
-  void ensureCsrfToken(false).catch(() => {
+  void ensureCsrfToken(false, 8_000).catch(() => {
     // Non-blocking warm-up; mutations will retry automatically
   });
 }
 
 async function secureFetch(
   url: string,
-  options: RequestInit = {},
+  options: RequestInit & { timeoutMs?: number } = {},
   retryCsrf = true,
   retryMethodMismatch = true
 ): Promise<Response> {
@@ -118,14 +146,14 @@ async function secureFetch(
   }
 
   if (isMutation) {
-    const csrfToken = await ensureCsrfToken(false);
+    const csrfToken = await ensureCsrfToken(false, options.timeoutMs ?? 12_000);
     headers.set("X-CSRF-Token", csrfToken);
     if (!headers.has("Content-Type") && options.body) {
       headers.set("Content-Type", "application/json");
     }
   }
 
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     ...options,
     method,
     headers,
@@ -133,7 +161,7 @@ async function secureFetch(
   });
 
   if (res.status === 403 && isMutation && retryCsrf) {
-    await ensureCsrfToken(true);
+    await ensureCsrfToken(true, options.timeoutMs ?? 12_000);
     return secureFetch(url, options, false, retryMethodMismatch);
   }
 
@@ -141,7 +169,7 @@ async function secureFetch(
   // browsers convert the redirected hop into a GET request, which triggers Express's 404 "API route not found."
   // Refreshing via GET /api/security/csrf ensures the proxy cache is warm and retrying once sends a clean POST.
   if ((res.status === 404 || res.status === 405) && isMutation && retryMethodMismatch) {
-    await ensureCsrfToken(true);
+    await ensureCsrfToken(true, options.timeoutMs ?? 12_000);
     return secureFetch(url, options, retryCsrf, false);
   }
 
@@ -160,7 +188,11 @@ async function handleJsonResponse<T>(res: Response): Promise<T> {
         ? data.error
         : typeof errObj?.message === "string"
           ? errObj.message
-          : `Request failed with status ${res.status}`;
+          : res.status === 404
+            ? "API service endpoint not found (404). Please refresh or check server deployment."
+            : res.status === 504
+              ? "The request timed out on the server. Please try again."
+              : `Request failed with status ${res.status}`;
     throw new ApiError(message, res.status, data);
   }
   return data as T;
@@ -475,12 +507,13 @@ export async function exchangeOAuthSession(params: {
   return handleJsonResponse<AuthSessionResponse>(res);
 }
 
-export async function refreshSessionFromCookie(): Promise<
+export async function refreshSessionFromCookie(timeoutMs = 5_000): Promise<
   ({ authenticated: true } & AuthSessionResponse) | { authenticated: false }
 > {
   const res = await secureFetch("/api/auth/refresh", {
     method: "POST",
     body: JSON.stringify({}),
+    timeoutMs,
   });
   return handleJsonResponse<
     ({ authenticated: true } & AuthSessionResponse) | { authenticated: false }

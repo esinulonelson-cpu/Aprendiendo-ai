@@ -13,11 +13,27 @@ export const REFRESH_COOKIE_NAME = "aprendiendo_rt";
 const CSRF_TTL_MS = 12 * 60 * 60 * 1000;
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
-// Ephemeral HMAC key persisted per container across dev/hot restarts if SESSION_SECRET is not set.
+// Persistent HMAC signing key across restarts and stateless Vercel serverless invocations.
 const SIGNING_SECRET = (() => {
   const configured = process.env.SESSION_SECRET?.trim();
   if (configured && configured.length >= 32) {
     return configured;
+  }
+  if (process.env.VERCEL || process.env.VERCEL_ENV) {
+    const seed = [
+      process.env.VERCEL_PROJECT_PRODUCTION_URL,
+      process.env.GEMINI_API_KEY,
+      process.env.SUPABASE_URL,
+      process.env.VITE_SUPABASE_URL,
+      process.env.SUPABASE_PUBLISHABLE_KEY,
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+    ]
+      .filter(Boolean)
+      .join("|");
+    return crypto
+      .createHmac("sha256", "aprendiendo-vercel-hmac-v1")
+      .update(seed || "aprendiendo-vercel-fallback")
+      .digest("hex");
   }
   const secretFile = path.join(os.tmpdir(), ".aprendiendo_hmac_secret");
   try {
@@ -179,6 +195,16 @@ export function getAllowedOrigins(req: Request): Set<string> {
       allowed.add(new URL(appUrl).origin);
     } catch {
       // Ignore malformed APP_URL
+    }
+  }
+  for (const vercelHost of [
+    process.env.VERCEL_URL,
+    process.env.VERCEL_BRANCH_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+  ]) {
+    const clean = vercelHost?.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    if (clean && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(clean)) {
+      allowed.add(`https://${clean}`);
     }
   }
   const extra = process.env.ALLOWED_ORIGINS?.trim();

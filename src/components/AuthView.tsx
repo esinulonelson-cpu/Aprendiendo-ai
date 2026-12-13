@@ -124,10 +124,14 @@ export const AuthView: React.FC<AuthViewProps> = ({
   );
   const [challengeAnswer, setChallengeAnswer] = useState("");
   const [honeypotWebsite, setHoneypotWebsite] = useState("");
+  const [isLoadingChallenge, setIsLoadingChallenge] = useState(false);
+  const [challengeError, setChallengeError] = useState(false);
   const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
 
   const loadChallenge = useCallback(async (keepFallback = false) => {
+    setIsLoadingChallenge(true);
+    setChallengeError(false);
     try {
       const data = await fetchAuthChallenge();
       setTurnstileSiteKey(data.turnstileSiteKey ?? null);
@@ -138,7 +142,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
         setTurnstileFailed(false);
       }
     } catch {
-      // Keep UI responsive; submitting without token will display friendly retry message
+      setChallengeError(true);
+    } finally {
+      setIsLoadingChallenge(false);
     }
   }, []);
 
@@ -701,6 +707,24 @@ export const AuthView: React.FC<AuthViewProps> = ({
             disabled={isSubmitting}
             className="mt-2 min-h-[44px] w-full rounded-lg border border-[#2F2F2C] bg-[#181816] px-3 py-2 text-base sm:text-sm text-[#F5F5F2] placeholder:text-[#8E8E87] focus:border-[#4FD1B5] focus:outline-none"
           />
+        </div>
+      ) : isLoadingChallenge ? (
+        <div className="rounded-xl border border-[#2F2F2C] bg-[#141412] px-4 py-3 text-xs text-[#A5A59E] flex items-center gap-2">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#4FD1B5]" aria-hidden="true" />
+          <span>Loading security verification...</span>
+        </div>
+      ) : challengeError ? (
+        <div className="rounded-xl border border-[#2F2F2C] bg-[#141412] px-4 py-3 flex items-center justify-between gap-3">
+          <span className="text-xs text-[#A5A59E]">
+            Security verification could not connect.
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadChallenge(true)}
+            className="min-h-[36px] text-xs font-medium text-[#54D8BC] hover:underline cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
         </div>
       ) : null}
     </div>

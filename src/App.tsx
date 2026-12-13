@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Sparkles, X } from "lucide-react";
+import { Loader2, Sparkles, X } from "lucide-react";
 import { AuthView, type AuthMode } from "./components/AuthView";
 import { Header, type AppView } from "./components/Header";
 import { CourseArchitectHero } from "./components/CourseArchitectHero";
@@ -274,6 +274,12 @@ export default function App() {
     };
 
     let listenerSub: { unsubscribe: () => void } | null = null;
+    const sessionCheckSafetyTimer = window.setTimeout(() => {
+      if (mounted) {
+        setIsCheckingSession(false);
+      }
+    }, 3_500);
+
     if (supabase && hasOAuthOrRecoveryParams) {
       const { data: listener } = supabase.auth.onAuthStateChange(
         (event, session) => {
@@ -323,12 +329,13 @@ export default function App() {
           stripUrlTokens();
         })
         .finally(() => {
+          window.clearTimeout(sessionCheckSafetyTimer);
           if (mounted) {
             setIsCheckingSession(false);
           }
         });
     } else {
-      void refreshSessionFromCookie()
+      void refreshSessionFromCookie(3_500)
         .then((res) => {
           if (!mounted) return;
           if (res.authenticated) {
@@ -344,6 +351,7 @@ export default function App() {
           // Stay in guest/auth entry view if refresh fails
         })
         .finally(() => {
+          window.clearTimeout(sessionCheckSafetyTimer);
           if (mounted) {
             setIsCheckingSession(false);
           }
@@ -352,6 +360,7 @@ export default function App() {
 
     return () => {
       mounted = false;
+      window.clearTimeout(sessionCheckSafetyTimer);
       listenerSub?.unsubscribe();
     };
   }, [applySession]);
@@ -727,7 +736,10 @@ export default function App() {
             <span className="text-[#F5F5F2]">aprendiendo</span>
             <span className="text-[#4FD1B5]">.AI</span>
           </div>
-          <p className="text-xs">Loading your study studio...</p>
+          <div className="inline-flex items-center gap-2 text-xs">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#4FD1B5]" aria-hidden="true" />
+            <span>Loading your study studio...</span>
+          </div>
         </div>
       </div>
     );

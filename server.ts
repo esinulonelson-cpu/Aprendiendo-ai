@@ -321,7 +321,10 @@ async function resolveAiCallerAndRateLimit(
   );
 }
 
-async function startServer() {
+export async function createApp(
+  options: { enableStaticAndVite?: boolean } = {}
+): Promise<express.Express> {
+  const { enableStaticAndVite = true } = options;
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -1782,30 +1785,39 @@ async function startServer() {
     res.status(500).json({ error: "An unexpected server error occurred." });
   });
 
-  if (process.env.NODE_ENV !== "production") {
-    const { createServer: createViteServer } = await import("vite");
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa",
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(__dirname, "dist");
-    app.use(express.static(distDir));
-    app.get("*", (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, "index.html"));
-    });
+  if (enableStaticAndVite) {
+    if (process.env.NODE_ENV !== "production") {
+      const { createServer: createViteServer } = await import("vite");
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: "spa",
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distDir = path.resolve(__dirname, "dist");
+      app.use(express.static(distDir));
+      app.get("*", (_req: Request, res: Response) => {
+        res.sendFile(path.join(distDir, "index.html"));
+      });
+    }
   }
 
+  return app;
+}
+
+export async function startServer() {
+  const app = await createApp({ enableStaticAndVite: true });
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Aprendiendo ai server listening on http://localhost:${PORT}`);
   });
 }
 
-startServer().catch((err) => {
-  console.error(
-    "Failed to start server:",
-    err instanceof Error ? redactSecretStrings(err.message) : "unknown_error"
-  );
-  process.exit(1);
-});
+if (!process.env.VERCEL && !process.env.VERCEL_ENV) {
+  startServer().catch((err) => {
+    console.error(
+      "Failed to start server:",
+      err instanceof Error ? redactSecretStrings(err.message) : "unknown_error"
+    );
+    process.exit(1);
+  });
+}
