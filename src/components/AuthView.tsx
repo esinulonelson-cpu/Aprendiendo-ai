@@ -1,11 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Loader2, ShieldCheck } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Check, Loader2 } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import {
   ApiError,
-  type AuthChallengeResponse,
   type AuthSessionResponse,
-  fetchAuthChallenge,
   getGoogleAuthUrl,
   loginAccount,
   refreshSessionFromCookie,
@@ -22,25 +20,6 @@ interface AuthViewProps {
   initialMode?: AuthMode;
   onAuthSuccess: (session: AuthSessionResponse) => void;
   onContinueWithoutAccount: () => void;
-}
-
-declare global {
-  interface Window {
-    turnstile?: {
-      render: (
-        container: HTMLElement,
-        options: {
-          sitekey: string;
-          theme?: "light" | "dark" | "auto";
-          callback?: (token: string) => void;
-          "expired-callback"?: () => void;
-          "error-callback"?: () => void;
-        }
-      ) => string;
-      reset: (widgetId?: string) => void;
-      remove: (widgetId?: string) => void;
-    };
-  }
 }
 
 function stripControlChars(value: string): string {
@@ -115,150 +94,11 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [newPassword, setNewPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
 
-  // Bot & abuse protection state
-  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
-  const [turnstileToken, setTurnstileToken] = useState("");
-  const [turnstileFailed, setTurnstileFailed] = useState(false);
-  const [challenge, setChallenge] = useState<AuthChallengeResponse["challenge"] | null>(
-    null
-  );
-  const [challengeAnswer, setChallengeAnswer] = useState("");
-  const [honeypotWebsite, setHoneypotWebsite] = useState("");
-  const [isLoadingChallenge, setIsLoadingChallenge] = useState(false);
-  const [challengeError, setChallengeError] = useState(false);
-  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
-  const turnstileWidgetIdRef = useRef<string | null>(null);
-
-  const loadChallenge = useCallback(async (keepFallback = false) => {
-    setIsLoadingChallenge(true);
-    setChallengeError(false);
-    try {
-      const data = await fetchAuthChallenge();
-      setTurnstileSiteKey(data.turnstileSiteKey ?? null);
-      setChallenge(data.challenge ?? null);
-      setChallengeAnswer("");
-      setTurnstileToken("");
-      if (!keepFallback) {
-        setTurnstileFailed(false);
-      }
-    } catch {
-      setChallengeError(true);
-    } finally {
-      setIsLoadingChallenge(false);
-    }
-  }, []);
-
-  const resetBotVerification = useCallback(() => {
-    if (
-      turnstileSiteKey &&
-      !turnstileFailed &&
-      window.turnstile &&
-      turnstileWidgetIdRef.current
-    ) {
-      try {
-        window.turnstile.reset(turnstileWidgetIdRef.current);
-      } catch {
-        // Ignore widget reset errors
-      }
-      setTurnstileToken("");
-      return;
-    }
-    void loadChallenge(true);
-  }, [loadChallenge, turnstileSiteKey, turnstileFailed]);
-
   useEffect(() => {
     setMode(initialMode);
     setError(null);
     setNotice(null);
   }, [initialMode]);
-
-  useEffect(() => {
-    if (mode === "recovery") return;
-    void loadChallenge(turnstileFailed);
-  }, [mode, loadChallenge, turnstileFailed]);
-
-  // Dynamically load and render Cloudflare Turnstile when site key is configured
-  useEffect(() => {
-    if (!turnstileSiteKey || turnstileFailed || mode === "recovery") {
-      return;
-    }
-
-    let cancelled = false;
-
-    const mountWidget = () => {
-      if (cancelled || !turnstileContainerRef.current || !window.turnstile) return;
-      if (turnstileWidgetIdRef.current) {
-        try {
-          window.turnstile.remove(turnstileWidgetIdRef.current);
-        } catch {
-          // Ignore removal errors
-        }
-        turnstileWidgetIdRef.current = null;
-      }
-      turnstileWidgetIdRef.current = window.turnstile.render(
-        turnstileContainerRef.current,
-        {
-          sitekey: turnstileSiteKey,
-          theme: "dark",
-          callback: (token: string) => {
-            if (!cancelled) {
-              setTurnstileToken(token);
-              setTurnstileFailed(false);
-            }
-          },
-          "expired-callback": () => {
-            if (!cancelled) setTurnstileToken("");
-          },
-          "error-callback": () => {
-            if (!cancelled) {
-              setTurnstileToken("");
-              setTurnstileFailed(true);
-            }
-          },
-        }
-      );
-    };
-
-    const handleScriptError = () => {
-      if (!cancelled) {
-        setTurnstileToken("");
-        setTurnstileFailed(true);
-      }
-    };
-
-    if (window.turnstile) {
-      mountWidget();
-    } else {
-      const existingScript = document.querySelector<HTMLScriptElement>(
-        'script[src^="https://challenges.cloudflare.com/turnstile/"]'
-      );
-      if (existingScript) {
-        existingScript.addEventListener("load", mountWidget, { once: true });
-        existingScript.addEventListener("error", handleScriptError, { once: true });
-      } else {
-        const script = document.createElement("script");
-        script.src =
-          "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-        script.async = true;
-        script.defer = true;
-        script.addEventListener("load", mountWidget, { once: true });
-        script.addEventListener("error", handleScriptError, { once: true });
-        document.head.appendChild(script);
-      }
-    }
-
-    return () => {
-      cancelled = true;
-      if (turnstileWidgetIdRef.current && window.turnstile) {
-        try {
-          window.turnstile.remove(turnstileWidgetIdRef.current);
-        } catch {
-          // Ignore cleanup errors
-        }
-        turnstileWidgetIdRef.current = null;
-      }
-    };
-  }, [turnstileSiteKey, turnstileFailed, mode]);
 
   useEffect(() => {
     if (mode !== "recovery" || !supabase) return;
@@ -323,47 +163,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
     setShowPassword(false);
     setShowLoginPassword(false);
     setShowNewPassword(false);
-    setChallengeAnswer("");
-    setTurnstileToken("");
   };
 
   const signupPwCheck = validatePasswordStrength(password, { email, fullName });
   const resetPwCheck = validatePasswordStrength(newPassword, {
     email: resetEmail || recoveryUserEmail,
   });
-
-  const getBotPayloadOrError = ():
-    | { ok: true; payload: { turnstileToken?: string; challengeToken?: string; challengeAnswer?: string; website: string } }
-    | { ok: false; error: string } => {
-    if (turnstileSiteKey && !turnstileFailed) {
-      if (!turnstileToken) {
-        return { ok: false, error: "Please complete the security verification widget." };
-      }
-      return {
-        ok: true,
-        payload: {
-          turnstileToken,
-          website: honeypotWebsite,
-        },
-      };
-    }
-
-    const trimmedAnswer = challengeAnswer.trim();
-    if (!challenge?.token || !/^\d{1,3}$/.test(trimmedAnswer)) {
-      return {
-        ok: false,
-        error: "Please answer the quick security check question.",
-      };
-    }
-    return {
-      ok: true,
-      payload: {
-        challengeToken: challenge.token,
-        challengeAnswer: trimmedAnswer,
-        website: honeypotWebsite,
-      },
-    };
-  };
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -393,12 +198,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
       return;
     }
 
-    const bot = getBotPayloadOrError();
-    if (!bot.ok) {
-      setError(bot.error);
-      return;
-    }
-
     setIsSubmitting(true);
     try {
       const result = await signupAccount({
@@ -406,7 +205,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
         phone: cleanPhone,
         email: cleanEmail,
         password,
-        ...bot.payload,
       });
       if (
         "requiresEmailConfirmation" in result &&
@@ -420,7 +218,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
         onAuthSuccess(result as AuthSessionResponse);
       }
     } catch (err) {
-      resetBotVerification();
       if (err instanceof ApiError && err.status === 409) {
         setLoginEmail(cleanEmail);
       }
@@ -449,22 +246,14 @@ export const AuthView: React.FC<AuthViewProps> = ({
       return;
     }
 
-    const bot = getBotPayloadOrError();
-    if (!bot.ok) {
-      setError(bot.error);
-      return;
-    }
-
     setIsSubmitting(true);
     try {
       const session = await loginAccount({
         email: cleanEmail,
         password: loginPassword,
-        ...bot.payload,
       });
       onAuthSuccess(session);
     } catch (err) {
-      resetBotVerification();
       if (
         err instanceof ApiError &&
         err.data?.requiresEmailConfirmation === true
@@ -544,21 +333,13 @@ export const AuthView: React.FC<AuthViewProps> = ({
       return;
     }
 
-    const bot = getBotPayloadOrError();
-    if (!bot.ok) {
-      setError(bot.error);
-      return;
-    }
-
     setIsSubmitting(true);
     try {
-      await requestPasswordReset(cleanEmail, bot.payload);
+      await requestPasswordReset(cleanEmail);
       setNotice(
         "If an account exists for that email address, a password reset link has been sent to your inbox."
       );
-      resetBotVerification();
     } catch (err) {
-      resetBotVerification();
       setError(
         err instanceof Error
           ? err.message
@@ -630,105 +411,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
   const inputClass =
     "w-full rounded-xl border border-[#2F2F2C] bg-[#181816] px-4 py-3.5 text-base sm:text-sm text-[#F5F5F2] placeholder:text-[#8E8E87] focus:border-[#4FD1B5] focus:outline-none transition-colors";
-
-  const renderBotProtectionBlock = () => (
-    <div className="space-y-2">
-      {/* Hidden honeypot field to catch automated form-fillers */}
-      <div className="sr-only" aria-hidden="true">
-        <label htmlFor={`website-field-${mode}`}>Website</label>
-        <input
-          id={`website-field-${mode}`}
-          name="website"
-          type="text"
-          tabIndex={-1}
-          autoComplete="off"
-          value={honeypotWebsite}
-          onChange={(e) => setHoneypotWebsite(e.target.value)}
-        />
-      </div>
-
-      {turnstileSiteKey && !turnstileFailed ? (
-        <div className="space-y-1.5">
-          <div
-            ref={turnstileContainerRef}
-            className="flex min-h-[65px] items-center justify-center rounded-xl border border-[#2B2B28] bg-[#141412] p-2"
-          />
-          {challenge && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  setTurnstileToken("");
-                  setTurnstileFailed(true);
-                }}
-                className="text-[11px] text-[#8E8E87] hover:text-[#54D8BC] transition-colors cursor-pointer"
-              >
-                Having trouble loading verification? Use quick check instead
-              </button>
-            </div>
-          )}
-        </div>
-      ) : challenge ? (
-        <div className="rounded-xl border border-[#2F2F2C] bg-[#141412] px-4 py-3">
-          {turnstileSiteKey && turnstileFailed && (
-            <p className="mb-2 text-[11px] text-[#8E8E87]">
-              Cloudflare check couldn&apos;t connect in this window — using built-in verification instead.
-            </p>
-          )}
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor={`human-check-${mode}`}
-              className="flex items-center gap-1.5 text-xs font-medium text-[#D6D6CE]"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-[#54D8BC]" aria-hidden="true" />
-              <span>{challenge.prompt}</span>
-            </label>
-            <button
-              type="button"
-              onClick={() => void loadChallenge(true)}
-              disabled={isSubmitting}
-              className="text-[11px] font-medium text-[#54D8BC] hover:underline cursor-pointer"
-            >
-              New check
-            </button>
-          </div>
-          <input
-            id={`human-check-${mode}`}
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            maxLength={3}
-            required
-            value={challengeAnswer}
-            onChange={(e) =>
-              setChallengeAnswer(e.target.value.replace(/[^\d]/g, ""))
-            }
-            placeholder="Enter answer"
-            disabled={isSubmitting}
-            className="mt-2 min-h-[44px] w-full rounded-lg border border-[#2F2F2C] bg-[#181816] px-3 py-2 text-base sm:text-sm text-[#F5F5F2] placeholder:text-[#8E8E87] focus:border-[#4FD1B5] focus:outline-none"
-          />
-        </div>
-      ) : isLoadingChallenge ? (
-        <div className="rounded-xl border border-[#2F2F2C] bg-[#141412] px-4 py-3 text-xs text-[#A5A59E] flex items-center gap-2">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#4FD1B5]" aria-hidden="true" />
-          <span>Loading security verification...</span>
-        </div>
-      ) : challengeError ? (
-        <div className="rounded-xl border border-[#2F2F2C] bg-[#141412] px-4 py-3 flex items-center justify-between gap-3">
-          <span className="text-xs text-[#A5A59E]">
-            Security verification could not connect.
-          </span>
-          <button
-            type="button"
-            onClick={() => void loadChallenge(true)}
-            className="min-h-[36px] text-xs font-medium text-[#54D8BC] hover:underline cursor-pointer shrink-0"
-          >
-            Retry
-          </button>
-        </div>
-      ) : null}
-    </div>
-  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#121211] text-[#F5F5F2]">
@@ -874,7 +556,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   )}
                 </div>
 
-                {renderBotProtectionBlock()}
 
                 <button
                   type="submit"
@@ -965,7 +646,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   </button>
                 </div>
 
-                {renderBotProtectionBlock()}
 
                 <button
                   type="submit"
@@ -1021,7 +701,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   />
                 </div>
 
-                {renderBotProtectionBlock()}
 
                 <button
                   type="submit"

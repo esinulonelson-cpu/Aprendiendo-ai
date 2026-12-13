@@ -24,14 +24,6 @@ export interface ExerciseFeedback {
   nextStep: string;
 }
 
-export interface AuthChallengeResponse {
-  turnstileSiteKey: string | null;
-  challenge?: {
-    token: string;
-    prompt: string;
-  };
-}
-
 export interface AuthSessionResponse {
   accessToken: string;
   expiresAt: number;
@@ -365,26 +357,12 @@ export async function generateLearningVisual(params: {
   return data.visual;
 }
 
-export async function fetchAuthChallenge(): Promise<AuthChallengeResponse> {
-  const res = await secureFetch("/api/auth/challenge", { method: "GET" });
-  return handleJsonResponse<AuthChallengeResponse>(res);
-}
-
-export interface BotChallengePayload {
-  turnstileToken?: string;
-  challengeToken?: string;
-  challengeAnswer?: string;
-  website?: string;
-}
-
-export async function signupAccount(
-  params: {
-    fullName: string;
-    phone: string;
-    email: string;
-    password: string;
-  } & BotChallengePayload
-): Promise<SignupResponse> {
+export async function signupAccount(params: {
+  fullName: string;
+  phone: string;
+  email: string;
+  password: string;
+}): Promise<SignupResponse> {
   const cleanName = params.fullName.trim();
   const cleanPhone = params.phone.trim();
   const cleanEmail = params.email.trim().toLowerCase();
@@ -407,21 +385,15 @@ export async function signupAccount(
       phone: cleanPhone,
       email: cleanEmail,
       password: params.password,
-      turnstileToken: params.turnstileToken,
-      challengeToken: params.challengeToken,
-      challengeAnswer: params.challengeAnswer,
-      website: params.website ?? "",
     }),
   });
   return handleJsonResponse<SignupResponse>(res);
 }
 
-export async function loginAccount(
-  params: {
-    email: string;
-    password: string;
-  } & BotChallengePayload
-): Promise<AuthSessionResponse> {
+export async function loginAccount(params: {
+  email: string;
+  password: string;
+}): Promise<AuthSessionResponse> {
   const cleanEmail = params.email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
     throw new Error("Please enter a valid email address.");
@@ -432,10 +404,6 @@ export async function loginAccount(
     body: JSON.stringify({
       email: cleanEmail,
       password: params.password,
-      turnstileToken: params.turnstileToken,
-      challengeToken: params.challengeToken,
-      challengeAnswer: params.challengeAnswer,
-      website: params.website ?? "",
     }),
   });
   return handleJsonResponse<AuthSessionResponse>(res);
@@ -459,10 +427,7 @@ export async function logoutAccount(params: {
   });
 }
 
-export async function requestPasswordReset(
-  email: string,
-  bot: BotChallengePayload
-): Promise<void> {
+export async function requestPasswordReset(email: string): Promise<void> {
   const cleanEmail = email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
     throw new Error("Please enter a valid email address.");
@@ -471,10 +436,6 @@ export async function requestPasswordReset(
     method: "POST",
     body: JSON.stringify({
       email: cleanEmail,
-      turnstileToken: bot.turnstileToken,
-      challengeToken: bot.challengeToken,
-      challengeAnswer: bot.challengeAnswer,
-      website: bot.website ?? "",
     }),
   });
   await handleJsonResponse<{ message: string }>(res);

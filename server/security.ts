@@ -11,7 +11,6 @@ export const ALLOWED_EXAM_TRACKS = new Set(["JAMB", "WAEC", "NECO"]);
 const CSRF_COOKIE_NAME = "aprendiendo_csrf";
 export const REFRESH_COOKIE_NAME = "aprendiendo_rt";
 const CSRF_TTL_MS = 12 * 60 * 60 * 1000;
-const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
 // Persistent HMAC signing key across restarts and stateless Vercel serverless invocations.
 const SIGNING_SECRET = (() => {
@@ -19,9 +18,11 @@ const SIGNING_SECRET = (() => {
   if (configured && configured.length >= 32) {
     return configured;
   }
-  if (process.env.VERCEL || process.env.VERCEL_ENV) {
+  if (process.env.VERCEL || process.env.VERCEL_ENV || process.env.NETLIFY) {
     const seed = [
       process.env.VERCEL_PROJECT_PRODUCTION_URL,
+      process.env.URL,
+      process.env.APP_URL,
       process.env.GEMINI_API_KEY,
       process.env.SUPABASE_URL,
       process.env.VITE_SUPABASE_URL,
@@ -31,8 +32,8 @@ const SIGNING_SECRET = (() => {
       .filter(Boolean)
       .join("|");
     return crypto
-      .createHmac("sha256", "aprendiendo-vercel-hmac-v1")
-      .update(seed || "aprendiendo-vercel-fallback")
+      .createHmac("sha256", "aprendiendo-serverless-hmac-v1")
+      .update(seed || "aprendiendo-serverless-fallback")
       .digest("hex");
   }
   const secretFile = path.join(os.tmpdir(), ".aprendiendo_hmac_secret");
@@ -50,8 +51,6 @@ const SIGNING_SECRET = (() => {
     return crypto.randomBytes(32).toString("hex");
   }
 })();
-
-const usedChallengeNonces = new Map<string, number>();
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -205,6 +204,20 @@ export function getAllowedOrigins(req: Request): Set<string> {
     const clean = vercelHost?.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
     if (clean && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(clean)) {
       allowed.add(`https://${clean}`);
+    }
+  }
+  for (const netlifyOrigin of [
+    process.env.URL,
+    process.env.DEPLOY_PRIME_URL,
+    process.env.DEPLOY_URL,
+  ]) {
+    const trimmed = netlifyOrigin?.trim();
+    if (trimmed && /^https?:\/\//i.test(trimmed)) {
+      try {
+        allowed.add(new URL(trimmed).origin);
+      } catch {
+        // Ignore malformed Netlify URL
+      }
     }
   }
   const extra = process.env.ALLOWED_ORIGINS?.trim();
@@ -405,10 +418,7 @@ export function csrfAndCorsMiddleware(
   next();
 }
 
-export function securityHeadersMiddleware(
-  supabaseOrigin: string,
-  turnstileEnabled: boolean
-) {
+export function securityHeadersMiddleware(supabaseOrigin: string) {
   const isProd = process.env.NODE_ENV === "production";
   const strictFrameDenied = process.env.STANDALONE_STRICT_HEADERS === "true";
 
@@ -450,17 +460,11 @@ export function securityHeadersMiddleware(
     if (!isProd) {
       scriptSources.push("'unsafe-inline'");
     }
-    if (turnstileEnabled) {
-      scriptSources.push("https://challenges.cloudflare.com");
-    }
 
     const connectSources = ["'self'"];
     if (supabaseOrigin) {
       connectSources.push(supabaseOrigin);
       connectSources.push(supabaseOrigin.replace(/^https?:/, "wss:"));
-    }
-    if (turnstileEnabled) {
-      connectSources.push("https://challenges.cloudflare.com");
     }
     if (!isProd) {
       connectSources.push("ws:", "wss:");
@@ -481,9 +485,7 @@ export function securityHeadersMiddleware(
       "font-src 'self' https://fonts.gstatic.com data:",
       "img-src 'self' data: blob:",
       `connect-src ${connectSources.join(" ")}`,
-      turnstileEnabled
-        ? "frame-src 'self' https://challenges.cloudflare.com"
-        : "frame-src 'self'",
+      "frame-src 'self'",
       ...(https ? ["upgrade-insecure-requests"] : []),
     ];
 
@@ -577,147 +579,4 @@ export function recordFailedLoginAttempt(email: string): { lockedNow: boolean; r
 
 export function clearFailedLoginAttempts(email: string): void {
   failedLoginBuckets.delete(email.toLowerCase());
-}
-
-// Bot protection: Cloudflare Turnstile (when configured) or signed single-use human challenge
-export function isTurnstileConfigured(): boolean {
-  return Boolean(
-    process.env.TURNSTILE_SECRET_KEY?.trim() &&
-      process.env.VITE_TURNSTILE_SITE_KEY?.trim()
-  );
-}
-
-export function createHumanChallenge(): { token: string; prompt: string } {
-  const a = crypto.randomInt(2, 10);
-  const b = crypto.randomInt(2, 10);
-  const nonce = crypto.randomBytes(12).toString("hex");
-  const answerHash = crypto
-    .createHmac("sha256", SIGNING_SECRET)
-    .update(`${nonce}:${a + b}`)
-    .digest("hex");
-
-  const payload = {
-    nonce,
-    answerHash,
-    exp: Date.now() + CHALLENGE_TTL_MS,
-  };
-  const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  return {
-    token: `${payloadB64}.${signPayload(payloadB64)}`,
-    prompt: `Security check: What is ${a} + ${b}?`,
-  };
-}
-
-export async function verifyBotProtection(
-  req: Request,
-  body: Record<string, unknown>
-): Promise<{ ok: boolean; error?: string }> {
-  // Honeypot field must always remain empty
-  if (typeof body.website === "string" && body.website.trim().length > 0) {
-    return { ok: false, error: "Automated submission rejected." };
-  }
-
-  const secretKey = process.env.TURNSTILE_SECRET_KEY?.trim();
-  const turnstileToken =
-    typeof body.turnstileToken === "string" ? body.turnstileToken.trim() : "";
-  const hasFallbackChallenge =
-    typeof body.challengeToken === "string" &&
-    body.challengeToken.trim().length > 0 &&
-    typeof body.challengeAnswer === "string" &&
-    body.challengeAnswer.trim().length > 0;
-
-  if (isTurnstileConfigured() && secretKey && (turnstileToken || !hasFallbackChallenge)) {
-    if (!turnstileToken || turnstileToken.length > 4096) {
-      return { ok: false, error: "Please complete the security verification check." };
-    }
-    try {
-      const form = new URLSearchParams({
-        secret: secretKey,
-        response: turnstileToken,
-        remoteip: getClientIp(req),
-      });
-      const verifyRes = await fetch(
-        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: form.toString(),
-        }
-      );
-      const data = (await verifyRes.json().catch(() => ({}))) as { success?: boolean };
-      if (!data.success) {
-        return { ok: false, error: "Security verification failed. Please try again." };
-      }
-      return { ok: true };
-    } catch {
-      return { ok: false, error: "Unable to verify security check right now." };
-    }
-  }
-
-  // Fallback: verify signed single-use challenge
-  const challengeToken =
-    typeof body.challengeToken === "string" ? body.challengeToken.trim() : "";
-  const challengeAnswer =
-    typeof body.challengeAnswer === "string" ? body.challengeAnswer.trim() : "";
-
-  if (!challengeToken || !challengeAnswer || !/^\d{1,3}$/.test(challengeAnswer)) {
-    return { ok: false, error: "Please complete the security check answer." };
-  }
-
-  const dot = challengeToken.indexOf(".");
-  if (dot <= 0) {
-    return { ok: false, error: "Invalid security check. Please refresh and try again." };
-  }
-  const payloadB64 = challengeToken.slice(0, dot);
-  const sig = challengeToken.slice(dot + 1);
-  const expectedSig = signPayload(payloadB64);
-  const sigBuf = Buffer.from(sig, "utf8");
-  const expectedBuf = Buffer.from(expectedSig, "utf8");
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
-    return { ok: false, error: "Invalid security check. Please refresh and try again." };
-  }
-
-  let parsed: { nonce?: string; answerHash?: string; exp?: number };
-  try {
-    parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
-  } catch {
-    return { ok: false, error: "Invalid security check. Please refresh and try again." };
-  }
-
-  const now = Date.now();
-  if (
-    !parsed.nonce ||
-    !parsed.answerHash ||
-    typeof parsed.exp !== "number" ||
-    parsed.exp <= now
-  ) {
-    return { ok: false, error: "Security check expired. Please try again." };
-  }
-
-  if (usedChallengeNonces.has(parsed.nonce)) {
-    return { ok: false, error: "Security check already used. Please try again." };
-  }
-
-  const candidateHash = crypto
-    .createHmac("sha256", SIGNING_SECRET)
-    .update(`${parsed.nonce}:${Number(challengeAnswer)}`)
-    .digest("hex");
-
-  const aBuf = Buffer.from(candidateHash, "hex");
-  const bBuf = Buffer.from(parsed.answerHash, "hex");
-  if (aBuf.length !== bBuf.length || !crypto.timingSafeEqual(aBuf, bBuf)) {
-    return { ok: false, error: "Incorrect security check answer. Please try again." };
-  }
-
-  // Prune expired nonces and mark this nonce single-use
-  for (const [k, exp] of usedChallengeNonces.entries()) {
-    if (exp <= now) usedChallengeNonces.delete(k);
-  }
-  usedChallengeNonces.set(parsed.nonce, parsed.exp);
-  if (usedChallengeNonces.size > 10_000) {
-    const oldest = usedChallengeNonces.keys().next().value;
-    if (oldest) usedChallengeNonces.delete(oldest);
-  }
-
-  return { ok: true };
 }

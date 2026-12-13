@@ -6,12 +6,10 @@ import {
   buildCookieString,
   checkSlidingRateLimit,
   clearFailedLoginAttempts,
-  createHumanChallenge,
   getAllowedOrigins,
   isAccountLocked,
   isHttpsRequest,
   isPlainObject,
-  isTurnstileConfigured,
   parseCookies,
   recordFailedLoginAttempt,
   sanitizeText,
@@ -19,7 +17,6 @@ import {
   validateFullName,
   validatePhoneNumber,
   validateServerPasswordStrength,
-  verifyBotProtection,
 } from "./security.ts";
 
 export interface PublicAuthUser {
@@ -148,34 +145,6 @@ export function createSupabaseAuthRouter(): Router {
     next();
   });
 
-  router.get("/challenge", (req: Request, res: Response) => {
-    if (
-      !checkSlidingRateLimit(
-        req,
-        res,
-        "auth-challenge",
-        40,
-        15 * 60 * 1000,
-        "Too many verification requests. Please wait a few minutes."
-      )
-    ) {
-      return;
-    }
-
-    if (isTurnstileConfigured()) {
-      res.json({
-        turnstileSiteKey: process.env.VITE_TURNSTILE_SITE_KEY?.trim() || null,
-        challenge: createHumanChallenge(),
-      });
-      return;
-    }
-
-    res.json({
-      turnstileSiteKey: null,
-      challenge: createHumanChallenge(),
-    });
-  });
-
   router.post("/signup", async (req: Request, res: Response) => {
     if (
       !checkSlidingRateLimit(
@@ -192,12 +161,6 @@ export function createSupabaseAuthRouter(): Router {
 
     if (!isPlainObject(req.body)) {
       res.status(400).json({ error: "Invalid request payload." });
-      return;
-    }
-
-    const botCheck = await verifyBotProtection(req, req.body);
-    if (!botCheck.ok) {
-      res.status(400).json({ error: botCheck.error || "Security verification failed." });
       return;
     }
 
@@ -351,12 +314,6 @@ export function createSupabaseAuthRouter(): Router {
       return;
     }
 
-    const botCheck = await verifyBotProtection(req, req.body);
-    if (!botCheck.ok) {
-      res.status(400).json({ error: botCheck.error || "Security verification failed." });
-      return;
-    }
-
     const email = validateEmailAddress(req.body.email);
     const password = typeof req.body.password === "string" ? req.body.password : "";
     if (!email || !password || password.length > 128) {
@@ -501,12 +458,6 @@ export function createSupabaseAuthRouter(): Router {
 
     if (!isPlainObject(req.body)) {
       res.status(400).json({ error: "Invalid request payload." });
-      return;
-    }
-
-    const botCheck = await verifyBotProtection(req, req.body);
-    if (!botCheck.ok) {
-      res.status(400).json({ error: botCheck.error || "Security verification failed." });
       return;
     }
 

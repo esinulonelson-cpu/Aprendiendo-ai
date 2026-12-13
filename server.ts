@@ -12,7 +12,6 @@ import {
   csrfAndCorsMiddleware,
   getClientIp,
   isPlainObject,
-  isTurnstileConfigured,
   issueCsrfResponse,
   sanitizeSingleLine,
   sanitizeText,
@@ -25,8 +24,13 @@ import {
 } from "./server/supabaseAuth.ts";
 import { generateCourseOrLessonVisual } from "./server/visuals.ts";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const resolvedFilename =
+  typeof import.meta !== "undefined" && import.meta.url
+    ? fileURLToPath(import.meta.url)
+    : typeof __filename !== "undefined"
+      ? __filename
+      : process.cwd();
+const resolvedDirname = path.dirname(resolvedFilename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const PRIMARY_MODEL = "gemini-4-hydrogen";
@@ -330,7 +334,7 @@ export async function createApp(
   app.set("trust proxy", 1);
 
   const { url: supabaseOrigin } = getSupabaseServerConfig();
-  app.use(securityHeadersMiddleware(supabaseOrigin, isTurnstileConfigured()));
+  app.use(securityHeadersMiddleware(supabaseOrigin));
 
   // Enforce strict CORS, origin validation, CSRF protection, and global throttling on /api
   app.use("/api", (_req, res, next) => {
@@ -1787,14 +1791,15 @@ export async function createApp(
 
   if (enableStaticAndVite) {
     if (process.env.NODE_ENV !== "production") {
-      const { createServer: createViteServer } = await import("vite");
+      const vitePkg = "vite";
+      const { createServer: createViteServer } = await import(/* @vite-ignore */ vitePkg);
       const vite = await createViteServer({
         server: { middlewareMode: true },
         appType: "spa",
       });
       app.use(vite.middlewares);
     } else {
-      const distDir = path.resolve(__dirname, "dist");
+      const distDir = path.resolve(resolvedDirname, "dist");
       app.use(express.static(distDir));
       app.get("*", (_req: Request, res: Response) => {
         res.sendFile(path.join(distDir, "index.html"));
@@ -1812,7 +1817,12 @@ export async function startServer() {
   });
 }
 
-if (!process.env.VERCEL && !process.env.VERCEL_ENV) {
+if (
+  !process.env.VERCEL &&
+  !process.env.VERCEL_ENV &&
+  !process.env.NETLIFY &&
+  !process.env.AWS_LAMBDA_FUNCTION_NAME
+) {
   startServer().catch((err) => {
     console.error(
       "Failed to start server:",
