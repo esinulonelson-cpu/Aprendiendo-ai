@@ -84,7 +84,7 @@ export default function App() {
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
-  const topicInputRef = useRef<HTMLInputElement | null>(null);
+  const topicInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     saveCourses(courseStore.items, courseStore.scope);
@@ -615,7 +615,9 @@ export default function App() {
     concludedCourse: Course,
     weakAreas: string[]
   ) => {
-    const baseTopic = concludedCourse.topic.trim();
+    const rawTopic = concludedCourse.topic.trim();
+    const baseTopic =
+      rawTopic.length > 180 ? concludedCourse.title.trim() : rawTopic;
     const advancedTopic = /^advanced\b/i.test(baseTopic)
       ? `${baseTopic} — Mastery & Specialization`
       : `Advanced ${baseTopic}`;
@@ -639,7 +641,7 @@ export default function App() {
       .slice(0, 490);
 
     const created = await generateCourseSyllabus({
-      topic: advancedTopic.slice(0, 195),
+      topic: advancedTopic.slice(0, 6000),
       level: "Advanced",
       depth:
         concludedCourse.depth === "Deep Mastery" ? "Deep Mastery" : "Comprehensive",

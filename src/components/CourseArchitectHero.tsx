@@ -15,7 +15,7 @@ interface CourseArchitectHeroProps {
     examTrack?: ExamTrack;
   }) => void;
   onDismissError: () => void;
-  topicInputRef?: React.RefObject<HTMLInputElement | null>;
+  topicInputRef?: React.RefObject<HTMLTextAreaElement | null>;
 }
 
 const LEVELS: CourseLevel[] = ["Beginner", "Intermediate", "Advanced"];
@@ -70,7 +70,7 @@ export const CourseArchitectHero: React.FC<CourseArchitectHeroProps> = ({
   onDismissError,
   topicInputRef,
 }) => {
-  const internalRef = useRef<HTMLInputElement | null>(null);
+  const internalRef = useRef<HTMLTextAreaElement | null>(null);
   const inputRef = topicInputRef ?? internalRef;
 
   const [topic, setTopic] = useState("");
@@ -130,27 +130,42 @@ export const CourseArchitectHero: React.FC<CourseArchitectHeroProps> = ({
               onSubmit={handleSubmit}
               className="mt-6 sm:mt-8 rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xs"
             >
-              <label
-                htmlFor="course-topic-input"
-                className="block text-sm font-semibold text-slate-900"
-              >
-                What do you want to learn?
-              </label>
-              <div className="mt-2.5 flex flex-col gap-3 sm:flex-row">
-                <input
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="course-topic-input"
+                  className="block text-sm font-semibold text-slate-900"
+                >
+                  What do you want to learn?
+                </label>
+                <span
+                  className={`text-xs tabular-nums ${
+                    topic.length >= 5800 ? "font-medium text-amber-700" : "text-slate-400"
+                  }`}
+                >
+                  {topic.length.toLocaleString()} / 6,000
+                </span>
+              </div>
+              <div className="mt-2.5 flex flex-col gap-3 sm:flex-row sm:items-end">
+                <textarea
                   ref={inputRef}
                   id="course-topic-input"
-                  type="text"
-                  maxLength={200}
+                  rows={3}
+                  maxLength={6000}
                   value={topic}
                   onChange={(e) => {
                     setTopic(stripControls(e.target.value));
                     if (error) onDismissError();
                   }}
-                  placeholder="e.g., Macroeconomic Policy, Rust Systems Programming, Film Color Grading..."
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                  placeholder="e.g., Macroeconomic Policy, Rust Systems Programming, or paste your full syllabus, notes, or detailed learning prompt (up to 6,000 characters)..."
                   disabled={isGenerating}
                   required
-                  className="flex-1 rounded-lg border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 transition-colors focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15 disabled:bg-slate-50"
+                  className="min-h-[88px] max-h-[260px] flex-1 resize-y rounded-lg border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 transition-colors focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15 disabled:bg-slate-50"
                 />
                 <button
                   type="submit"
@@ -173,7 +188,11 @@ export const CourseArchitectHero: React.FC<CourseArchitectHeroProps> = ({
 
               <CourseGenerationProgress
                 active={isGenerating}
-                label={`Creating "${topic.trim() || "your course"}"`}
+                label={`Creating "${
+                  topic.trim().length > 64
+                    ? `${topic.trim().slice(0, 64)}...`
+                    : topic.trim() || "your course"
+                }"`}
               />
 
               {error && (

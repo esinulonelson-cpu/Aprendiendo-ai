@@ -464,7 +464,7 @@ export async function generateCourseOrLessonVisual(
     `   - Choose semantic tone colors: "blue", "emerald", "amber", "coral", "violet", or "slate". Keep every shape label short (<= 24 chars) or empty "" if it is an outer frame.`,
     `2. Add 3 to 6 directional 'connectors' (arrows, axes, or flow lines) with exact fromX, fromY, toX, toY, arrow=true, and short labels (e.g. "H2O", "Sunlight", "Input", "Slope m").`,
     `3. Place 3 to 4 'callouts' in the outer margins (left margin x: 20..30 or right margin x: 595..610, spaced vertically at y: 45, 165, 285 so they NEVER overlap!) with pointerX, pointerY pointing straight onto the target part in the center.`,
-    `4. Include 2 to 4 legend items and a clear 1-2 sentence caption explaining what the diagram teaches.`,
+    `4. Include 2 to 4 legend items and a clear 1-2 sentence caption in simple, everyday English explaining what the diagram teaches.`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -476,7 +476,7 @@ export async function generateCourseOrLessonVisual(
       contents: prompt,
       config: {
         systemInstruction:
-          "You are an expert textbook illustrator. Create clear, well-spaced educational diagrams on an 800x440 canvas where central shapes, directional connectors, and outer margin callouts never overlap.",
+          "You are an expert educational illustrator. Create clear, well-spaced diagrams on an 800x440 canvas where shapes, arrows, and margin notes never overlap, and always write labels, callouts, and captions in simple, everyday English so anyone can understand easily.",
         thinkingConfig: { thinkingLevel },
         responseMimeType: "application/json",
         responseSchema: {
@@ -484,15 +484,15 @@ export async function generateCourseOrLessonVisual(
           properties: {
             title: {
               type: Type.STRING,
-              description: "Short descriptive figure title.",
+              description: "Short, simple figure title.",
             },
             caption: {
               type: Type.STRING,
-              description: "1-2 plain-English sentences explaining what the visual shows.",
+              description: "1-2 simple, everyday English sentences explaining what the visual shows.",
             },
             alt: {
               type: Type.STRING,
-              description: "Accessible description of the diagram.",
+              description: "Simple description of the diagram.",
             },
             visualType: {
               type: Type.STRING,

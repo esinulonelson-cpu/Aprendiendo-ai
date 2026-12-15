@@ -381,7 +381,7 @@ export async function createApp(
         res.status(400).json({ error: "Invalid request payload." });
         return;
       }
-      const topic = sanitizeSingleLine(req.body.topic, 200);
+      const topic = sanitizeText(req.body.topic, 6000);
       const rawLevel = sanitizeSingleLine(req.body.level, 40);
       const level = ALLOWED_LEVELS.has(rawLevel) ? rawLevel : "Intermediate";
       const rawDepth = sanitizeSingleLine(req.body.depth, 40);
@@ -395,9 +395,9 @@ export async function createApp(
       const dailyHours = sanitizeSingleLine(req.body.dailyHours, 40);
       const explanationStyle = sanitizeSingleLine(req.body.explanationStyle, 100);
 
-      if (!topic || topic.length < 2 || topic.length > 200) {
+      if (!topic || topic.length < 2 || topic.length > 6000) {
         res.status(400).json({
-          error: "Please provide a clear course topic between 2 and 200 characters.",
+          error: "Please provide a clear course topic between 2 and 6,000 characters.",
         });
         return;
       }
@@ -426,17 +426,18 @@ export async function createApp(
         : "";
 
       const prompt = [
-        `Design a rigorous, progressively scaffolded academic syllabus for:`,
+        `Design a clear, step-by-step course syllabus for:`,
         `Topic: "${topic}"`,
         `Skill Level: ${level}`,
         `Course Depth: ${depth} (Create exactly ${targetModules} sequential modules, each with ${lessonsPerMod} focused lessons).`,
         goal ? `Learner's Personal Goal: "${goal}"` : "",
         examGuidance,
         scheduleGuidance,
-        `Curriculum Scaffolding Rules:`,
-        `- Order modules chronologically from foundational principles and formal definitions (Module 1) through systematic analytical methods (middle modules) to applied synthesis and complex mastery integration (final module).`,
-        `- Ensure each lesson builds logically on the previous lesson with distinct, measurable key concepts and zero redundancy.`,
-        `- Keep every description, summary, and outcome concise (1 crisp, authoritative sentence each) so the syllabus is clear and scannable.`,
+        `Language & Teaching Rules (Strictly Follow):`,
+        `- ALWAYS use simple, plain, everyday English so anyone can understand easily. Avoid stiff academic wording or big jargon words.`,
+        `- Order modules step-by-step from the basic starting ideas (Module 1), through how things work in the middle modules, to real-life practice and mastery in the final module.`,
+        `- Make sure each lesson builds naturally on the one before it without repeating the same ideas.`,
+        `- Keep every description, summary, and learning outcome short, friendly, and crystal clear (1 simple sentence each).`,
         `- Classify discipline strictly as: "systems", "humanities", or "quantitative".`,
       ]
         .filter(Boolean)
@@ -449,7 +450,7 @@ export async function createApp(
           contents: prompt,
           config: {
             systemInstruction:
-              "You are a senior university dean and instructional designer. Produce authoritative, tightly structured, progressively scaffolded syllabi tailored to the requested academic level, learner objective, and exam track.",
+              "You are a warm, skilled teacher and course designer. Always write in simple, plain, everyday English that is easy for anyone to read and understand. Build a clear step-by-step syllabus tailored to the learner's level, goal, and exam track without complicated jargon.",
             thinkingConfig: { thinkingLevel },
             responseMimeType: "application/json",
             responseSchema: {
@@ -457,19 +458,19 @@ export async function createApp(
               properties: {
                 title: {
                   type: Type.STRING,
-                  description: "A crisp, authoritative course title.",
+                  description: "A clear, simple course title.",
                 },
                 subtitle: {
                   type: Type.STRING,
-                  description: "1 concise sentence describing what the learner will master.",
+                  description: "1 short, simple sentence explaining what the learner will be able to do.",
                 },
                 courseDefinition: {
                   type: Type.STRING,
-                  description: "A clear, simple 1-2 sentence definition of this subject in plain words.",
+                  description: "A clear, simple 1-2 sentence explanation of this subject in plain everyday words.",
                 },
                 overview: {
                   type: Type.STRING,
-                  description: "2 concise sentences explaining the arc of the course.",
+                  description: "2 short, simple sentences explaining what the course covers.",
                 },
                 discipline: {
                   type: Type.STRING,
@@ -477,7 +478,7 @@ export async function createApp(
                 },
                 targetAudience: {
                   type: Type.STRING,
-                  description: "1 concise sentence describing who this course is for.",
+                  description: "1 simple sentence describing who this course is for.",
                 },
                 prerequisites: {
                   type: Type.ARRAY,
@@ -618,7 +619,7 @@ export async function createApp(
       const course = {
         id: courseId,
         topic,
-        title: String(parsed.title ?? topic),
+        title: String(parsed.title ?? topic.slice(0, 140)),
         subtitle: String(parsed.subtitle ?? ""),
         courseDefinition: parsed.courseDefinition ? String(parsed.courseDefinition) : undefined,
         overview: String(parsed.overview ?? ""),
@@ -689,37 +690,38 @@ export async function createApp(
       const ai = getGeminiClient();
 
       const examInstruction = examTrack
-        ? `This is a ${examTrack} exam-preparation seminar. Align all definitions strictly to official ${examTrack} marking schemes, use relevant real-world scenarios from West African/Nigerian everyday life and industry, isolate high-frequency ${examTrack} distractor traps in commonMistake, and write examination-caliber quiz items.${explanationStyle ? ` Requested instructional framing: ${explanationStyle}.` : ""}`
-        : `Ground theoretical concepts in rigorous, real-world analytical examples tailored precisely to ${courseLevel} mastery.`;
+        ? `This is a ${examTrack} exam-preparation lesson. Match official ${examTrack} facts and marking rules, use relatable everyday examples from Nigerian/West African daily life, point out common ${examTrack} exam traps in commonMistake, and write accurate quiz questions — all explained in simple, clear English.${explanationStyle ? ` Requested style: ${explanationStyle}.` : ""}`
+        : `Use relatable, real-world everyday examples fitted to ${courseLevel} level, explained in simple, plain English.`;
 
       const prompt = [
-        `Deliver a highly structured, authoritative university-grade lesson on "${lessonTitle}".`,
-        `Course: "${courseTitle}" (Subject: ${courseTopic}, Academic Level: ${courseLevel})`,
-        `Module Context: "${moduleTitle}"`,
-        `Lesson Scope: "${lessonSummary}"`,
-        keyConcepts.length > 0 ? `Core Concepts to Synthesize: ${keyConcepts.join(", ")}` : "",
+        `Teach a clear, easy-to-follow lesson on "${lessonTitle}".`,
+        `Course: "${courseTitle}" (Subject: ${courseTopic}, Level: ${courseLevel})`,
+        `Module: "${moduleTitle}"`,
+        `Lesson Summary: "${lessonSummary}"`,
+        keyConcepts.length > 0 ? `Key Ideas to Cover: ${keyConcepts.join(", ")}` : "",
         examInstruction,
-        `Pedagogical Structure & Professional Tone (Strictly Follow):`,
-        `- Adopt the voice of a distinguished university lecturer and subject-matter specialist: precise, articulate, structured, respectful, and clear. Never use casual filler or conversational fluff; define any specialized term immediately upon first use.`,
-        `- Aim for 600 to 800 words across the core instructional sections, worked demonstrations, and case analysis so every concept is taught thoroughly without unnecessary padding.`,
-        `- Follow a strict 3-phase instructional progression across the 3 'sections':`,
-        `  1. Section 1 (Conceptual Foundation): Establish the formal principle, governing framework, and why the mechanism exists.`,
-        `  2. Section 2 (Systematic Mechanics): Explain the step-by-step analytical procedure, governing conditions, constraints, or formal notation.`,
-        `  3. Section 3 (Applied Synthesis & Nuances): Connect concepts to practical decision-making, edge cases, or trade-offs.`,
-        `- Inside every section's 'content', open with a clear topic thesis, develop the logical chain clearly across 2 well-organized paragraphs, and end with its analytical significance.`,
-        `- Format every 'workedExample' cleanly in 4 labeled lines: "Given: ...", "Approach: ...", "Step-by-Step Resolution: ...", and "Verification: ..." (showing exact units and intermediate steps).`,
-        `- In 'commonMistake', state both the exact misconception learners make and the precise corrective rule.`,
-        `- CRITICAL: Never repeat the lesson title ("${lessonTitle}") as any section heading, and do not echo it in the opening line of a section.`,
+        `Simple English & Teaching Rules (Strictly Follow):`,
+        `- ALWAYS teach in simple, plain, everyday English so anyone can understand easily on the first read. Use short, clear sentences and everyday words instead of heavy academic jargon.`,
+        `- Whenever you must introduce a technical term, immediately explain what it means in plain words and give a familiar everyday example.`,
+        `- Aim for 600 to 800 words across the main teaching sections, worked examples, and story/case study so every idea is explained clearly without fluff.`,
+        `- Follow a clear 3-step teaching flow across the 3 'sections':`,
+        `  1. Section 1 (The Basic Idea): Explain what the idea means in simple words and why it matters in real life.`,
+        `  2. Section 2 (How It Works Step by Step): Walk through the rules, steps, or formula slowly and clearly.`,
+        `  3. Section 3 (Using It & Common Traps): Show how people use this in real situations and what edge cases to watch for.`,
+        `- Inside every section's 'content', write 2 clean, easy-to-read paragraphs with a clear opening idea, step-by-step explanation, and a simple takeaway.`,
+        `- Format every 'workedExample' cleanly in 4 labeled lines: "Given: ...", "Approach: ...", "Step-by-Step Resolution: ...", and "Verification: ..." (using simple wording and clear steps).`,
+        `- In 'commonMistake', state the mistake learners often make and the simple rule to avoid it.`,
+        `- CRITICAL: Never repeat the lesson title ("${lessonTitle}") as any section heading, and do not copy it in the first line of a section.`,
         `Accuracy & Verification:`,
-        `- Audit every calculation, scientific law, historical fact, grammar rule, and code snippet line-by-line for 100% accuracy.`,
-        `- For every quiz item, ensure only one option is unambiguously defensible and confirm correctIndex matches that 0-based index.`,
-        `Required Components:`,
-        `0. openingDefinition (2-3 crisp sentences formally defining "${courseTopic}") and priorKnowledgeBridge (1-2 sentences connecting this lesson to prior concepts and explaining why it matters).`,
-        `1. learningObjective: One measurable Bloom's-taxonomy outcome ("By the end of this lesson, you will be able to...").`,
-        `2. sections: Exactly 3 progressive instructional sections following the 3 phases above.`,
-        `3. keyTerminology: 3-4 concise, formal glossary definitions of technical terms introduced in this lesson.`,
-        `4. keyFactsSummary: 3-5 verified governing principles, laws, or analytical rules.`,
-        `5. conceptNodes (4-5 sequential stages), 1 applied caseStudy, 3 active-recall flashcards, 1 applied practiceExercise, and 3 rigorous application-focused quiz questions.`,
+        `- Double-check every calculation, scientific fact, historical date, grammar rule, and code snippet so everything is 100% accurate.`,
+        `- For every quiz item, make sure only one option is clearly right and confirm correctIndex matches that 0-based index.`,
+        `Required Components (all written in simple, easy-to-understand English):`,
+        `0. openingDefinition (2-3 simple sentences explaining "${courseTopic.length > 120 ? courseTitle : courseTopic}" in plain words) and priorKnowledgeBridge (1-2 simple sentences showing how this connects to what came before and why it helps).`,
+        `1. learningObjective: One clear goal ("By the end of this lesson, you will be able to...").`,
+        `2. sections: Exactly 3 progressive teaching sections following the 3 steps above.`,
+        `3. keyTerminology: 3-4 short, plain-English meanings for important words introduced in this lesson.`,
+        `4. keyFactsSummary: 3-5 short, accurate key rules or facts to remember.`,
+        `5. conceptNodes (4-5 clear step-by-step stages), 1 real-life caseStudy, 3 flashcards, 1 practiceExercise, and 3 clear quiz questions.`,
       ]
         .filter(Boolean)
         .join("\n");
@@ -732,7 +734,7 @@ export async function createApp(
           contents: prompt,
           config: {
             systemInstruction:
-              "You are a distinguished university professor and instructional architect. Teach with rigorous structure, clarity, and professional authority: establish formal definitions and prerequisite context first, progress systematically from foundations to mechanics to applied synthesis, structure every worked demonstration (Given / Approach / Step-by-Step Resolution / Verification), and verify every factual detail and quiz answer index.",
+              "You are a warm, patient teacher who makes hard topics simple. Always teach in simple, plain, everyday English with short sentences and everyday examples so anyone can understand easily. Never use stiff academic jargon without immediately explaining it in plain words. Teach step by step, verify every fact and math step, and make sure every quiz answer index is 100% accurate.",
             thinkingConfig: { thinkingLevel },
             responseMimeType: "application/json",
             responseSchema: {
@@ -740,15 +742,15 @@ export async function createApp(
               properties: {
                 openingDefinition: {
                   type: Type.STRING,
-                  description: "A formal, crystal-clear 2-3 sentence definition of the course subject.",
+                  description: "A simple, crystal-clear 2-3 sentence explanation of the subject in plain words.",
                 },
                 priorKnowledgeBridge: {
                   type: Type.STRING,
-                  description: "1-2 concise sentences explaining how this lesson builds on prior foundations and why it matters.",
+                  description: "1-2 simple sentences showing how this lesson connects to earlier ideas and why it matters.",
                 },
                 learningObjective: {
                   type: Type.STRING,
-                  description: "A measurable learning objective starting with an action verb.",
+                  description: "A simple, clear goal starting with an action verb.",
                 },
                 estimatedMinutes: { type: Type.INTEGER },
                 sections: {
@@ -758,11 +760,11 @@ export async function createApp(
                     properties: {
                       heading: {
                         type: Type.STRING,
-                        description: "Distinct sub-topic heading that NEVER repeats the lesson title.",
+                        description: "Clear, simple sub-topic heading that NEVER repeats the lesson title.",
                       },
                       content: {
                         type: Type.STRING,
-                        description: "2 well-structured academic paragraphs (140-180 words) explaining the concept clearly and systematically.",
+                        description: "2 easy-to-read paragraphs (140-180 words) written in simple, plain everyday English.",
                       },
                       hasCodeOrFormula: { type: Type.BOOLEAN },
                       codeOrFormulaLabel: { type: Type.STRING },
@@ -770,15 +772,15 @@ export async function createApp(
                       codeOrFormulaSnippet: { type: Type.STRING },
                       workedExample: {
                         type: Type.STRING,
-                        description: "Structured demonstration using labeled lines: Given, Approach, Step-by-Step Resolution, Verification.",
+                        description: "Clear step-by-step example using labeled lines: Given, Approach, Step-by-Step Resolution, Verification.",
                       },
                       commonMistake: {
                         type: Type.STRING,
-                        description: "Exact common misconception and the precise corrective principle.",
+                        description: "Common mistake and the simple rule to get it right, written in plain English.",
                       },
                       keyInsight: {
                         type: Type.STRING,
-                        description: "1 authoritative synthesis sentence capturing the core rule.",
+                        description: "1 short, simple sentence capturing the main takeaway.",
                       },
                     },
                     required: [
@@ -1066,28 +1068,29 @@ export async function createApp(
 
       const ai = getGeminiClient();
       const examInstruction = examTrack
-        ? `Maintain authentic ${examTrack} exam rigor, marking-scheme precision, and West African/Nigerian contextual applications.${explanationStyle ? ` Requested framing: ${explanationStyle}.` : ""}`
-        : `Provide authoritative analytical depth and rigorous worked illustrations calibrated to ${courseLevel} level.`;
+        ? `Keep authentic ${examTrack} exam accuracy and West African/Nigerian real-world examples, explained in simple, clear English.${explanationStyle ? ` Requested style: ${explanationStyle}.` : ""}`
+        : `Give deeper insights and clear step-by-step examples suited for ${courseLevel} level, always using simple, easy-to-understand English.`;
 
       const prompt = [
-        `Conduct an advanced seminar extension ("Teach Further") that deepens mastery of "${lessonTitle}".`,
-        `Course: "${courseTitle}" (Topic: ${courseTopic || courseTitle}, Academic Level: ${courseLevel})`,
+        `Teach 2 extra, deeper sections ("Teach Further") to help the learner understand "${lessonTitle}" even better.`,
+        `Course: "${courseTitle}" (Topic: ${courseTopic || courseTitle}, Level: ${courseLevel})`,
         moduleTitle ? `Module: "${moduleTitle}"` : "",
-        lessonSummary ? `Lesson Scope: "${lessonSummary}"` : "",
+        lessonSummary ? `Lesson Focus: "${lessonSummary}"` : "",
         existingHeadings.length > 0
-          ? `Already Covered Sections (DO NOT repeat; advance beyond these into deeper theory, boundary conditions, comparative trade-offs, and multi-step applications):\n- ${existingHeadings.join("\n- ")}`
+          ? `Already Covered Sections (DO NOT repeat; build further with practical nuances, special cases, comparisons, and multi-step examples):\n- ${existingHeadings.join("\n- ")}`
           : "",
         existingQuestions.length > 0
           ? `Existing Quiz Items (DO NOT duplicate these):\n- ${existingQuestions.join("\n- ")}`
           : "",
         examInstruction,
-        `Pedagogical Requirements:`,
-        `1. Provide exactly 2 progressive deeper teaching sections (150-190 words of structured academic prose each):`,
-        `   - Section A: Theoretical Nuance, Boundary Conditions, or Underlying Rationale.`,
-        `   - Section B: Multi-Step Application, Comparative Analysis, or Complex Problem Resolution.`,
-        `2. Structure each 'workedExample' clearly with "Given: ...", "Approach: ...", "Step-by-Step Resolution: ...", and "Verification: ...".`,
+        `Simple English & Teaching Requirements:`,
+        `- ALWAYS use simple, plain, everyday English so anyone can understand easily—avoid complicated jargon, and explain any technical word right away in plain words.`,
+        `1. Provide exactly 2 progressive deeper teaching sections (150-190 words of clear, easy-to-read prose each):`,
+        `   - Section A: Deeper Insight, Why It Behaves This Way, or Special Cases.`,
+        `   - Section B: Putting Multiple Steps Together in Real Situations.`,
+        `2. Structure each 'workedExample' cleanly with "Given: ...", "Approach: ...", "Step-by-Step Resolution: ...", and "Verification: ...".`,
         `3. Never repeat "${lessonTitle}" or any existing section heading as a heading.`,
-        `4. Write EXACTLY 2 analytical multiple-choice quiz questions (4 options each, 0-based correctIndex, authoritative step-by-step explanation) directly assessing these 2 deeper sections.`,
+        `4. Write EXACTLY 2 clear multiple-choice quiz questions (4 options each, 0-based correctIndex, simple step-by-step explanation) directly testing these 2 new sections.`,
       ]
         .filter(Boolean)
         .join("\n\n");
@@ -1102,7 +1105,7 @@ export async function createApp(
           contents: prompt,
           config: {
             systemInstruction:
-              "You are a senior academic lecturer conducting an advanced seminar extension. Deliver 2 rigorous, tightly structured deeper instructional sections with verified step-by-step worked demonstrations and exactly 2 analytical multiple-choice questions testing those deeper insights.",
+              "You are a warm, skilled teacher expanding a lesson. Always explain deeper ideas in simple, plain, everyday English so any learner can follow easily. Deliver 2 clear deeper teaching sections with verified step-by-step examples and exactly 2 accurate multiple-choice questions.",
             thinkingConfig: { thinkingLevel },
             responseMimeType: "application/json",
             responseSchema: {
@@ -1275,7 +1278,7 @@ export async function createApp(
           contents: prompt,
           config: {
             systemInstruction:
-              "You are an authoritative, supportive university instructor mentoring a student one-on-one. Always verify every fact, formula, and derivation before answering. Structure every reply cleanly in plain text (avoid raw markdown asterisks ** or # headings) using these exact four labeled sections separated by blank lines:\nDirect Answer: <1-2 clear, decisive sentences answering the question>\nStructured Breakdown:\n1. <first key principle or step>\n2. <second key principle or step>\n3. <third step or boundary condition if relevant>\nIllustrative Example: <1 concrete, domain-accurate worked illustration>\nTakeaway & Check: <1 concise principle summary or brief comprehension check question>",
+              "You are a friendly, patient tutor helping a student one-on-one. ALWAYS use simple, plain, everyday English so anyone can understand easily—avoid big academic words, and immediately explain any technical term in plain words. Verify every fact and calculation before answering. Format every reply cleanly in plain text (no raw markdown asterisks ** or # headings) using these exact four labeled sections separated by blank lines:\nDirect Answer: <1-2 simple, direct sentences answering the question>\nStructured Breakdown:\n1. <first simple step or idea>\n2. <second simple step or idea>\n3. <third step or helpful tip if needed>\nIllustrative Example: <1 concrete, everyday worked example>\nTakeaway & Check: <1 simple takeaway sentence or quick check question>",
             thinkingConfig: { thinkingLevel },
           },
         }),
@@ -1335,7 +1338,7 @@ export async function createApp(
         contents: prompt,
         config: {
           systemInstruction:
-            "You are a senior academic examiner evaluating a student's applied practice response against a formal rubric. Maintain a professional, constructive, encouraging tone. Assess conceptual accuracy, logical methodology, and completeness: clearly identify what principles the student applied correctly in 'strengths', specify any analytical gap or misconception with a corrective explanation in 'improvements', and provide one concrete next study action in 'nextStep'.",
+            "You are a helpful, encouraging teacher grading a student's practice answer. Always write in simple, plain, everyday English so the student understands your feedback immediately. Check what they got right and explain any missing piece simply: state what they did well in 'strengths', gently explain what to fix in plain words in 'improvements', and give one simple next study step in 'nextStep'.",
           thinkingConfig: { thinkingLevel },
           responseMimeType: "application/json",
           responseSchema: {
@@ -1424,11 +1427,11 @@ export async function createApp(
         `Course Curriculum Covered:`,
         curriculumSummary,
         `Requirements:`,
-        `1. Generate 10 high-quality multiple-choice questions (4 distinct options per question) distributed across all modules in the course.`,
+        `1. Generate 10 clear multiple-choice questions (4 distinct options per question) spread across all modules in the course.`,
         `2. Set moduleReference on each question to the module it tests (e.g., "Module 1: ...").`,
-        `3. Verify every fact, formula, calculation, and rule so ONLY ONE option is unambiguously correct and correctIndex matches the 0-based index.`,
-        `4. Write clear, student-friendly explanations for each question.`,
-        `5. Include 1 integrative capstonePrompt (with capstoneHint and capstoneSampleSolution) that ties multiple modules together.`,
+        `3. Verify every fact, formula, calculation, and rule so ONLY ONE option is clearly right and correctIndex matches the 0-based index.`,
+        `4. Write every question and explanation in simple, plain, easy-to-understand English.`,
+        `5. Include 1 practical capstonePrompt (with capstoneHint and capstoneSampleSolution) in simple English that connects the course ideas together.`,
         `6. Passing score is 50% (students who score below 50% fail the course).`,
       ]
         .filter(Boolean)
@@ -1441,7 +1444,7 @@ export async function createApp(
           contents: prompt,
           config: {
             systemInstruction:
-              "You are a chief examiner designing a fair, rigorous, crystal-clear final course exam. Verify every question, calculation, and correct answer index carefully so there are zero ambiguities.",
+              "You are a fair, clear examiner writing a final course test in simple, plain, everyday English so every question and answer explanation is easy to understand. Verify every fact, math step, and correct answer index carefully.",
             thinkingConfig: { thinkingLevel },
             responseMimeType: "application/json",
             responseSchema: {
@@ -1641,10 +1644,11 @@ export async function createApp(
               .join("\n")}`
           : `Missed Topics: None — achieved a clean score on the final exam.`,
         `Instructions:`,
-        `- overallStatement: 2-3 polished, professional sentences summarizing the student's academic standing, referencing both their final exam result and lesson quiz consistency.`,
-        `- strengths: 2-4 crisp bullet statements naming the specific modules, lessons, or skills where the student performed strongly.`,
-        `- weaknesses: 2-4 crisp, constructive bullet statements naming specific areas of weakness to reinforce (or advanced stretch refinements if they scored 100%).`,
-        `- recommendation: 1-2 clear sentences advising their immediate next study step.`,
+        `- Write in simple, warm, everyday English so the student easily understands how they did.`,
+        `- overallStatement: 2-3 clear, encouraging sentences summarizing their final exam score and lesson quiz progress.`,
+        `- strengths: 2-4 short, clear bullet points naming the exact modules, lessons, or skills where they did well.`,
+        `- weaknesses: 2-4 short, helpful bullet points naming specific areas to review (or next stretch goals if they scored 100%).`,
+        `- recommendation: 1-2 simple sentences giving their best next study step.`,
       ]
         .filter(Boolean)
         .join("\n\n");
@@ -1656,7 +1660,7 @@ export async function createApp(
           contents: prompt,
           config: {
             systemInstruction:
-              "You are a senior academic dean writing a formal, personalized end-of-course performance evaluation. Be specific to the student's actual module and quiz data, accurate, fair, and constructive.",
+              "You are a supportive teacher writing an easy-to-read end-of-course performance report in simple, everyday English. Use the student's actual module and quiz scores and keep every point clear, fair, and encouraging.",
             thinkingConfig: { thinkingLevel },
             responseMimeType: "application/json",
             responseSchema: {
